@@ -1,4 +1,4 @@
-// Arithmetic contract: DSH 0.2.2-rc.2 compaction-basic/src/config.ts:153–217.
+// Arithmetic contract: DSH compaction-basic/src/config.ts (resolveCompactSpec).
 // Inputs come from the mounted preset's resolved policy, never local defaults.
 export class BudgetError extends Error {
   constructor(code, message) {
@@ -31,7 +31,7 @@ export function calculateBudget(contextWindow, outputTokens, policy) {
     throw new BudgetError('window', 'contextWindow 必须是正安全整数。');
   }
   if (!Number.isSafeInteger(outputTokens) || outputTokens < 0) {
-    throw new BudgetError('output', '模型默认请求输出预留无法确定，不能计算或保存。');
+    throw new BudgetError('output', '模型默认请求输出预留无法确定，不能计算预算。');
   }
   const messageBudgetTokens = contextWindow - outputTokens;
   const pressureBudgetTokens = messageBudgetTokens - policy.headroomTokens;
@@ -42,31 +42,9 @@ export function calculateBudget(contextWindow, outputTokens, policy) {
   const retainTokens = policy.retainTokens === undefined
     ? Math.floor(messageBudgetTokens * policy.retainRatio) : policy.retainTokens;
   if (thresholdTokens <= 0 || retainTokens >= thresholdTokens) {
-    throw new BudgetError('retention', '近期原文保留预算必须小于压缩阈值；本预算无效，不能保存。');
+    throw new BudgetError('retention', '近期原文保留预算必须小于压缩阈值。');
   }
   return { contextWindow, outputTokens, messageBudgetTokens, pressureBudgetTokens, thresholdTokens, retainTokens };
-}
-
-export function invertBudget(target, outputTokens, policy) {
-  validatePolicy(policy);
-  if (!Number.isSafeInteger(target) || target <= 0) {
-    throw new BudgetError('target', '期望阈值 T 必须是正安全整数 token 数，不接受小数或单位缩写。');
-  }
-  if (!Number.isSafeInteger(outputTokens) || outputTokens < 0) {
-    throw new BudgetError('output', '模型默认请求输出预留无法确定，不能计算或保存。');
-  }
-  const contextWindow = Math.ceil(Math.max(
-    target / policy.thresholdRatio,
-    target + outputTokens + policy.headroomTokens,
-  ));
-  if (!Number.isSafeInteger(contextWindow)) {
-    throw new BudgetError('window', '反算窗口超出安全整数范围，不能保存。');
-  }
-  const budget = calculateBudget(contextWindow, outputTokens, policy);
-  if (budget.thresholdTokens !== target) {
-    throw new BudgetError('verification', '反算结果代回官方公式未得到期望阈值；不猜值保存。');
-  }
-  return budget;
 }
 
 export function routedPolicy(config, provider, model) {

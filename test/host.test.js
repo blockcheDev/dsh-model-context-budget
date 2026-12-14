@@ -2,99 +2,45 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ENDPOINT, RPC_PATH, apply, createBudgetController } from '../src/host.js';
 
-const PI_AI = '@deepseek-ai/dsh-llm-pi-ai';
-const API_KEY = '@deepseek-ai/dsh-llm-deepseek-api-key';
-const ACCOUNT = '@deepseek-ai/dsh-llm-deepseek-account';
 const BASIC = '@deepseek-ai/dsh-compaction-basic';
-const copy = value => structuredClone(value);
-const at = (value, path) => path.reduce((node, key) => node?.[key], value);
 class BasicCompactionEngine {
-  config = { thresholdRatio: 0.8, headroomTokens: 65_536, retainRatio: 0.16, modelPolicies: [], auto: true };
+  config = {
+    thresholdRatio: 0.8, headroomTokens: 65_536, retainRatio: 0.16, auto: true,
+    modelPolicies: [{ provider: 'gateway', model: 'sol', thresholdRatio: 0.75 }],
+  };
 }
 
-// This fixture models the public Settings/LLM contracts, not the plugin's helpers.
-// Mutate acts on the current composed raw configuration, including lower layers,
-// preserves a secret never included in describe(), and enforces the read revision.
-function fixture({ family = PI_AI, profile, installed = [], model = 'sol', provider = 'gateway' } = {}) {
-  const path = family === ACCOUNT ? [] : ['providers', provider];
-  const defaultProfile = {
-    models: [{ id: 'sol', contextWindow: 1_000_000, maxTokens: 128_000, name: 'Sol', input: ['text'] },
-      { id: 'other', contextWindow: 1_000_000, maxTokens: 16_000, custom: 'keep' }],
-    headers: { 'x-custom': 'unchanged' },
-  };
-  const initialProfile = copy(profile ?? defaultProfile);
-  let raw = path.length ? { providers: { [provider]: initialProfile, untouched: { models: [{ id: 'keep', contextWindow: 500_000 }] } } }
-    : initialProfile;
-  raw.secret = 'NEVER-SEND-OR-DELETE';
-  let revision = 1;
+function fixture({
+  provider = 'gateway', model = 'sol', hasPolicy = true,
+  listModels = async id => [{ id: 'sol', name: `${id} catalog` }],
+  resolveModelInfo = async id => ({
+    name: `${id} effective model`, context: { contextWindow: 1_000_000 },
+    ...(id === 'gateway' ? { defaultMaxTokens: 128_000 } : {}),
+  }),
+} = {}) {
   let selected = { provider, model };
+  const agent = { id: 'session-1', ctx: {}, model: { current: () => ({ ...selected }) } };
   const engine = new BasicCompactionEngine();
-  const agent = { id: 'session-1', ctx: {}, model: { current: () => copy(selected) } };
-  let resolveHook = null;
-  let rejectWrite = false;
-  let badReadback = false;
-  let committed = false;
   let fetchRoute;
   let tool;
-  const ns = 'llm-models';
-  const getProfile = () => at(raw, path);
-  const redacted = () => { const value = copy(raw); delete value.secret; return value; };
-  const offered = () => {
-    const current = getProfile();
-    return current.models?.length ? current.models : installed.map(base => ({ ...base, ...current.modelOverrides?.[base.id] }));
-  };
   const ctx = {
     agents: { get: id => id === agent.id ? agent : undefined },
     agentPresets: {
-      serviceFor: () => engine,
+      serviceFor: () => hasPolicy ? engine : undefined,
       composedPreset: () => 'dev',
       inspectCompositions: () => [{ modules: [{ moduleName: BASIC }] }],
     },
-    configEditor: { entries: () => [{ options: { id: ns, name: family } }] },
-    settingsController: {
-      describe: () => ({ writable: true, hasDocument: true, namespaces: [{ ns, revision, value: redacted(), user: {} }] }),
-      async mutate(targetNs, ops, expectedRevision) {
-        assert.equal(targetNs, ns);
-        if (rejectWrite || expectedRevision !== revision) {
-          const error = new Error('configuration conflict'); error.code = 'settings/conflict'; throw error;
-        }
-        for (const op of ops) {
-          assert.equal(op.op, 'set');
-          assert.equal(op.path.at(-1), 'contextWindow');
-          let node = raw;
-          for (const part of op.path.slice(0, -1)) node = node[part] ??= {};
-          node[op.path.at(-1)] = op.value;
-        }
-        revision++; committed = true;
-      },
-    },
     llm: {
-      listConfigurableProviders: () => [{ provider, displayName: 'Gateway', settingsNs: ns, settingsPath: path }],
-      async discoverModels(targetNs, request) {
-        assert.equal(targetNs, ns);
-        assert.deepEqual(request, { provider }); // Do not pass baseURL/credentials to trigger a network probe.
-        if (installed.length) return copy(installed);
-        const error = new Error('no installed catalog'); error.code = 'DISCOVERY_FAILED'; throw error;
-      },
-      async listModels() { return offered().map(entry => ({ id: entry.id, name: entry.name ?? entry.id })); },
-      async resolveModelInfo(_provider, id) {
-        if (resolveHook) await resolveHook();
-        const current = getProfile();
-        const explicit = current.models?.length ? current.models.find(entry => entry.id === id) : current.modelOverrides?.[id];
-        const base = installed.find(entry => entry.id === id);
-        if (!base && !current.models?.some(entry => entry.id === id)) throw new Error('UNKNOWN_MODEL');
-        const contextWindow = committed && badReadback ? 1_000_000 : explicit?.contextWindow ?? base?.contextWindow;
-        return { id, name: explicit?.name ?? base?.name ?? id, context: { contextWindow },
-          ...(explicit?.maxTokens === undefined ? {} : { defaultMaxTokens: explicit.maxTokens }) };
-      },
+      listProviders: () => [{ id: 'other', name: 'Other' }, { id: 'gateway', name: 'Gateway' }],
+      listModels, resolveModelInfo,
     },
     connection: {
-      browserPeer: {},
-      admit(request) { return { peer: request.headers.get('x-test-peer') === 'browser' ? ctx.connection.browserPeer : {} }; },
+      admit(request) { return { peer: { principal: { kind: request.headers.get('x-test-peer') } } }; },
       fetch: {
         register(route) {
           assert.equal(route.path, RPC_PATH);
-          fetchRoute = route.fetch; return () => {};
+          fetchRoute = route.fetch;
+          return () => {};
         },
       },
       rpc: { intercept() { throw new Error('connection: shared RPC channel "/api" already has an interceptor'); } },
@@ -102,171 +48,146 @@ function fixture({ family = PI_AI, profile, installed = [], model = 'sol', provi
     tools: { register(definition) { tool = definition; return () => {}; } },
     effect: operation => operation(),
   };
+  apply(ctx);
   return {
-    ctx, agent, engine, controller: createBudgetController(ctx),
-    raw: () => copy(raw), profile: getProfile,
+    ctx, agent, tool, controller: createBudgetController(ctx),
     changeSelection: next => { selected = next; },
-    changeRevision: () => { revision++; },
-    onResolve: hook => { resolveHook = hook; },
-    rejectWrite: () => { rejectWrite = true; },
-    badReadback: () => { badReadback = true; },
-    async rpc(method, payload, signal, peer) {
+    async rpc(payload, { signal, principal = 'owner' } = {}) {
       const response = await fetchRoute(new Request(`http://localhost${RPC_PATH}`, {
-        method: 'POST', headers: { 'content-type': 'application/json', 'x-test-peer': peer === ctx.connection.browserPeer ? 'browser' : 'api' },
-        body: JSON.stringify({ type: 'client-request', rpcId: 'test-budget', method, payload }), signal,
+        method: 'POST', headers: { 'content-type': 'application/json', 'x-test-peer': principal },
+        body: JSON.stringify({ type: 'client-request', rpcId: 'test-budget', method: ENDPOINT, payload }), signal,
       }));
       return (await response.json()).result;
     },
-    tool: () => tool,
   };
 }
 
 const codeIs = code => error => error.code === code;
 
-test('读取/预览不写入，确认只改目标字段并保留秘密、其他供应商与模型', async () => {
+test('按已注册供应商分组且当前供应商优先，模型使用生效窗口、输出预留和精确策略', async () => {
   const f = fixture();
-  const before = f.raw();
-  const view = await f.controller.read('session-1');
-  assert.equal(view.models[0].capacityMaxTokens, 128_000);
-  assert.equal(view.models[0].defaultOutputTokens, 128_000);
-  assert.equal(JSON.stringify(view).includes('NEVER-SEND-OR-DELETE'), false);
-  const preview = await f.controller.preview('session-1', 'sol', 260_000);
-  assert.equal(preview.after.contextWindow, 453_536);
-  assert.deepEqual(f.raw(), before);
-  const saved = await f.controller.save('session-1', preview.token);
-  const expected = copy(before);
-  expected.providers.gateway.models[0].contextWindow = 453_536;
-  assert.deepEqual(f.raw(), expected);
-  assert.equal(saved.confirmed, true);
-  assert.equal(saved.view.models[0].contextWindow, 453_536);
-  assert.equal(saved.view.models[0].budget.thresholdTokens, 260_000);
-  assert.deepEqual(saved.view.selected, view.selected);
-  await assert.rejects(f.controller.save('session-1', preview.token), codeIs('preview'));
+  const view = await f.controller.read(f.agent.id);
+  assert.deepEqual(view, {
+    sessionId: f.agent.id, selected: { provider: 'gateway', model: 'sol' }, presetId: 'dev', policyError: null,
+    providers: [
+      {
+        id: 'gateway', name: 'Gateway', error: null,
+        models: [{
+          id: 'sol', name: 'gateway effective model', contextWindow: 1_000_000, defaultOutputTokens: 128_000,
+          policy: { thresholdRatio: 0.75, headroomTokens: 65_536, retainRatio: 0.16, auto: true, exactOverride: true },
+          budget: {
+            contextWindow: 1_000_000, outputTokens: 128_000, messageBudgetTokens: 872_000,
+            pressureBudgetTokens: 806_464, thresholdTokens: 750_000, retainTokens: 139_520,
+          },
+          budgetError: null,
+        }],
+      }, {
+        id: 'other', name: 'Other', error: null,
+        models: [{
+          id: 'sol', name: 'other effective model', contextWindow: 1_000_000, defaultOutputTokens: 0,
+          policy: { thresholdRatio: 0.8, headroomTokens: 65_536, retainRatio: 0.16, auto: true, exactOverride: false },
+          budget: {
+            contextWindow: 1_000_000, outputTokens: 0, messageBudgetTokens: 1_000_000,
+            pressureBudgetTokens: 934_464, thresholdTokens: 800_000, retainTokens: 160_000,
+          },
+          budgetError: null,
+        }],
+      },
+    ],
+  });
 });
 
-test('继承目录输出能力不变成请求预留，modelOverrides 保存不缩窄目录', async () => {
-  const f = fixture({ profile: { modelOverrides: {}, defaultMaxTokens: 128_000 }, installed: [
-    { id: 'sol', contextWindow: 1_000_000, maxTokens: 128_000 },
-    { id: 'other', contextWindow: 1_000_000, maxTokens: 16_000 },
-  ] });
-  const before = f.raw();
-  const view = await f.controller.read('session-1');
-  assert.equal(view.models[0].capacityMaxTokens, 128_000);
-  assert.equal(view.models[0].defaultOutputTokens, 0);
-  const preview = await f.controller.preview('session-1', 'sol', 260_000);
-  assert.equal(preview.after.contextWindow, 325_536);
-  await f.controller.save('session-1', preview.token);
-  const expected = copy(before);
-  expected.providers.gateway.modelOverrides.sol = { contextWindow: 325_536 };
-  assert.deepEqual(f.raw(), expected);
-  assert.equal((await f.controller.read('session-1')).models.length, 2);
+test('当前模型不在目录中时仍解析，并保留供应商的目录顺序', async () => {
+  const f = fixture({ model: 'active' });
+  const { providers } = await f.controller.read(f.agent.id);
+  assert.deepEqual(providers[0].models.map(row => row.id), ['sol', 'active']);
+  assert.equal(providers[0].models[1].contextWindow, 1_000_000);
+  assert.deepEqual(providers[1].models.map(row => row.id), ['sol']);
 });
 
-test('DeepSeek API 现有 models 和 Account modelOverrides 均使用官方单模型路径', async () => {
-  const api = fixture({ family: API_KEY });
-  const apiPreview = await api.controller.preview('session-1', 'other', 260_000);
-  await api.controller.save('session-1', apiPreview.token);
-  assert.equal(api.profile().models[0].contextWindow, 1_000_000);
-  assert.equal(api.profile().models[1].contextWindow, 341_536);
-  assert.equal(api.profile().models[1].custom, 'keep');
-  const account = fixture({ family: ACCOUNT, profile: { modelOverrides: { sol: { maxTokens: 128_000 } } },
-    installed: [{ id: 'sol', contextWindow: 1_000_000, maxTokens: 128_000 }] });
-  const before = account.raw();
-  const preview = await account.controller.preview('session-1', 'sol', 260_000);
-  await account.controller.save('session-1', preview.token);
-  const expected = copy(before); expected.modelOverrides.sol.contextWindow = 453_536;
-  assert.deepEqual(account.raw(), expected);
-});
-
-test('预览后配置 revision、默认输出预留、策略或会话选择变化均拒绝旧确认', async () => {
-  for (const change of [
-    f => f.changeRevision(),
-    f => { f.profile().models[0].maxTokens = 64_000; },
-    f => { f.engine.config = { ...f.engine.config, headroomTokens: 32_768 }; },
-    f => f.changeSelection({ provider: 'gateway', model: 'other' }),
-  ]) {
-    const f = fixture();
-    const preview = await f.controller.preview('session-1', 'sol', 260_000);
-    change(f);
-    const before = f.raw();
-    await assert.rejects(f.controller.save('session-1', preview.token), codeIs('stale'));
-    assert.deepEqual(f.raw(), before);
+test('目录错误不影响其他供应商，当前目录无法读取仍补查当前模型', async () => {
+  for (const failed of ['gateway', 'other']) {
+    const f = fixture({
+      listModels: async id => {
+        if (id === failed) throw new Error(`${id} catalog failed`);
+        return [{ id: 'sol', name: 'Catalog model' }];
+      },
+    });
+    const { providers: [current, other] } = await f.controller.read(f.agent.id);
+    assert.equal(current.error, failed === 'gateway' ? 'gateway catalog failed' : null);
+    assert.equal(current.models[0].contextWindow, 1_000_000);
+    assert.equal(other.error, failed === 'other' ? 'other catalog failed' : null);
+    assert.equal(other.models.length, failed === 'other' ? 0 : 1);
   }
 });
 
-test('元数据 await 期间发生配置变化不能混合成可保存快照', async () => {
-  const f = fixture();
-  f.onResolve(() => f.changeRevision());
-  const before = f.raw();
-  await assert.rejects(f.controller.read('session-1'), codeIs('stale'));
-  assert.deepEqual(f.raw(), before);
+test('模型元数据错误只影响相应行，缺少生效窗口时不使用目录值', async () => {
+  const signal = new AbortController().signal;
+  const f = fixture({
+    listModels: async () => [
+      { id: 'sol', name: 'Catalog name', contextWindow: 2_000_000, maxTokens: 99_000 },
+      { id: 'other', name: 'Other model', contextWindow: 3_000_000, maxTokens: 99_000 },
+    ],
+    resolveModelInfo: async (id, model, receivedSignal) => {
+      assert.equal(receivedSignal, signal);
+      if (id === 'gateway' && model === 'sol') throw new Error('metadata failed');
+      return { name: 'Resolved', ...(id === 'other' ? { context: { contextWindow: 1_000_000 } } : {}) };
+    },
+  });
+  const { providers: [current, other] } = await f.controller.read(f.agent.id, signal);
+  assert.deepEqual(current.models.map(row => [row.name, row.contextWindow, row.defaultOutputTokens, row.budget]), [
+    ['Catalog name', null, null, null], ['Resolved', null, 0, null],
+  ]);
+  assert.equal(current.models[0].budgetError, 'metadata failed');
+  assert.match(current.models[1].budgetError, /contextWindow/);
+  assert.equal(other.models[0].budget.thresholdTokens, 800_000);
 });
 
-test('提交前冲突保持配置；提交后回读失败明确表示已提交且不重复保存', async () => {
-  const f = fixture();
-  const preview = await f.controller.preview('session-1', 'sol', 260_000);
-  f.rejectWrite();
-  const before = f.raw();
-  await assert.rejects(f.controller.save('session-1', preview.token), codeIs('settings/conflict'));
-  assert.deepEqual(f.raw(), before);
-  const committed = fixture();
-  const next = await committed.controller.preview('session-1', 'sol', 260_000);
-  committed.badReadback();
-  await assert.rejects(committed.controller.save('session-1', next.token), codeIs('readback'));
-  assert.equal(committed.profile().models[0].contextWindow, 453_536);
-  await assert.rejects(committed.controller.save('session-1', next.token), codeIs('preview'));
+test('无官方压缩策略时仍显示模型的生效值', async () => {
+  const f = fixture({ hasPolicy: false });
+  const { policyError, providers } = await f.controller.read(f.agent.id);
+  assert.match(policyError, /BasicCompactionEngine/);
+  const row = providers[0].models[0];
+  assert.equal(row.contextWindow, 1_000_000);
+  assert.equal(row.defaultOutputTokens, 128_000);
+  assert.equal(row.policy, null);
+  assert.equal(row.budget, null);
+  assert.equal(row.budgetError, policyError);
 });
 
-test('未知适配器、无活动会话、跨会话确认均不能写配置', async () => {
-  const f = fixture({ family: '@example/unknown-adapter' });
-  const before = f.raw();
-  assert.equal((await f.controller.read('session-1')).models[0].writable, false);
-  await assert.rejects(f.controller.preview('session-1', 'sol', 260_000), codeIs('readonly'));
+test('仅列出已注册供应商，不恢复未加载会话', async () => {
+  const f = fixture({ provider: 'removed' });
+  const view = await f.controller.read(f.agent.id);
+  assert.equal(view.selected.provider, 'removed');
+  assert.deepEqual(view.providers.map(provider => provider.id), ['other', 'gateway']);
   await assert.rejects(f.controller.read('inactive-session'), codeIs('session'));
-  const active = fixture();
-  const preview = await active.controller.preview('session-1', 'sol', 260_000);
-  await assert.rejects(active.controller.save('other-session', preview.token), codeIs('preview'));
-  assert.deepEqual(f.raw(), before);
 });
 
-test('非 browserPeer 的 RPC 不可读取或授权保存', async () => {
-  const f = fixture(); apply(f.ctx);
-  const before = f.raw();
-  const signal = new AbortController().signal;
-  const denied = await f.rpc(ENDPOINT, { sessionId: 'session-1', action: 'save', token: 'forged' }, signal, {});
-  assert.equal(denied.ok, false);
-  assert.equal(denied.error.code, 'budget/forbidden');
-  const allowed = await f.rpc(ENDPOINT, { sessionId: 'session-1', action: 'read' }, signal, f.ctx.connection.browserPeer);
-  assert.equal(allowed.ok, true);
-  assert.deepEqual(f.raw(), before);
+test('读取期间模型选择变更或请求取消时不返回旧结果', async () => {
+  const changed = fixture({ listModels: async () => {
+    changed.changeSelection({ provider: 'gateway', model: 'new' });
+    return [];
+  } });
+  await assert.rejects(changed.controller.read(changed.agent.id), codeIs('stale'));
+  const abort = new AbortController();
+  const aborted = fixture({ resolveModelInfo: async () => {
+    abort.abort();
+    throw new Error('interrupted');
+  } });
+  await assert.rejects(aborted.controller.read(aborted.agent.id, abort.signal), { name: 'AbortError' });
 });
 
-test('已脱离目录的 modelOverrides 条目仍显示且只读', async () => {
-  const f = fixture({ profile: { modelOverrides: { orphan: { contextWindow: 500_000 } } },
-    installed: [{ id: 'sol', contextWindow: 1_000_000, maxTokens: 128_000 }] });
-  const rows = (await f.controller.read('session-1')).models;
-  const orphan = rows.find(row => row.id === 'orphan');
-  assert.ok(orphan, '已配置异常条目不应被有效目录列表遗漏');
-  assert.equal(orphan.writable, false);
-});
-
-test('只读工具与 UI 使用相同预算，不签发确认 token、不干扰用户预览、不能保存', async () => {
-  const f = fixture(); apply(f.ctx);
-  const before = f.raw();
-  const signal = new AbortController().signal;
-  const ui = await f.rpc(ENDPOINT, { sessionId: 'session-1', action: 'read' }, signal, f.ctx.connection.browserPeer);
-  const exec = { agent: f.agent, signal };
-  const tool = f.tool();
-  const read = await tool.execute({ action: 'read' }, exec);
-  assert.deepEqual(read, ui.value);
-  const pending = await f.rpc(ENDPOINT, { sessionId: 'session-1', action: 'preview', modelId: 'sol', target: 260_000 }, signal, f.ctx.connection.browserPeer);
-  assert.equal(pending.ok, true);
-  const calculated = await tool.execute({ action: 'preview', modelId: 'sol', target: 300_000 }, exec);
-  assert.equal(calculated.after.contextWindow, 493_536);
-  assert.equal(calculated.token, undefined);
-  await assert.rejects(tool.execute({ action: 'save', token: pending.value.token }, exec), codeIs('readonly'));
-  assert.deepEqual(f.raw(), before);
-  const saved = await f.rpc(ENDPOINT, { sessionId: 'session-1', action: 'save', token: pending.value.token }, signal, f.ctx.connection.browserPeer);
-  assert.equal(saved.ok, true);
-  assert.equal(saved.value.contextWindow, 453_536);
+test('工具与 owner RPC 使用相同的只读查询，并拒绝旧操作和非 owner Peer', async () => {
+  const f = fixture();
+  assert.deepEqual(f.tool.parameters.properties, { action: { type: 'string', enum: ['read'] } });
+  const exec = { agent: f.agent };
+  const request = { sessionId: f.agent.id, action: 'read' };
+  const ui = await f.rpc(request);
+  assert.equal(ui.ok, true);
+  assert.deepEqual(await f.tool.execute({ action: 'read' }, exec), ui.value);
+  for (const action of ['preview', 'save']) {
+    assert.equal((await f.rpc({ ...request, action })).error.code, 'budget/request');
+    await assert.rejects(f.tool.execute({ action }, exec), codeIs('request'));
+  }
+  assert.equal((await f.rpc(request, { principal: 'guest' })).error.code, 'budget/forbidden');
 });

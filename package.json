@@ -1,11 +1,11 @@
 {
   "name": "@local/model-context-budget",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "private": true,
   "type": "module",
-  "description": "按当前会话的官方模型配置与 Agent preset 压缩策略预览上下文预算，仅在用户确认后保存目标模型 contextWindow。",
+  "description": "只读查看各供应商模型的生效上下文窗口与当前会话预设下的压缩预算。",
   "license": "MIT",
-  "engines": { "dsh": ">=0.2.2-rc.2 <0.4.0", "node": ">=24.9.0" },
+  "engines": { "dsh": ">=0.3.0-rc.1 <0.4.0", "node": ">=24.9.0" },
   "exports": {
     ".": "./dist/index.js",
     "./client": "./dist/client.js",
