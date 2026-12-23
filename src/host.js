@@ -4,6 +4,7 @@ export const PACKAGE = '@local/model-context-budget';
 export const CHANNEL = '/api';
 export const ENDPOINT = 'local-model-context-budget/budget';
 export const RPC_PATH = `${CHANNEL}/${ENDPOINT}`;
+// Both supported runtimes recognize the dotted associated-service inject key.
 export const inject = ['connection', 'connection.authentication', 'llm', 'agents', 'agentPresets', 'tools'];
 const BASIC = '@deepseek-ai/dsh-compaction-basic';
 const record = value => value && typeof value === 'object' && !Array.isArray(value);
@@ -118,7 +119,7 @@ export function apply(ctx) {
   }));
   ctx.effect(() => ctx.tools.register({
     name: 'model_context_budget',
-    description: '按已注册供应商查询模型的生效上下文窗口、默认请求输出预留，以及当前会话 preset 下的压缩预算。',
+    description: '按已注册供应商查询模型的生效上下文窗口、默认请求输出预留，以及当前会话预设的压缩阈值和近期对话预算（检查点引用或原文保留）。',
     parameters: {
       type: 'object', additionalProperties: false, required: ['action'],
       properties: {

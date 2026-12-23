@@ -3,8 +3,9 @@ import assert from 'node:assert/strict';
 import { BudgetError, calculateBudget, routedPolicy } from '../src/budget.js';
 
 const defaults = { thresholdRatio: 0.8, headroomTokens: 65_536, retainRatio: 0.16 };
+const quotes = { ...defaults, retainTail: false, quoteTokens: 32_768, quoteRatio: 0.16 };
 
-test('官方默认口径：窗口比例决定压缩阈值，保留比例基于消息预算', () => {
+test('rc.4 默认口径：窗口比例决定压缩阈值，原文保留比例基于消息预算', () => {
   assert.deepEqual(calculateBudget(1_000_000, 128_000, defaults), {
     contextWindow: 1_000_000, outputTokens: 128_000, messageBudgetTokens: 872_000,
     pressureBudgetTokens: 806_464, thresholdTokens: 800_000, retainTokens: 139_520,
@@ -24,11 +25,65 @@ test('精确 provider/model 覆盖可切换保留形式，不改原始官方策�
   };
   const original = structuredClone(config);
   const policy = routedPolicy(config, 'gateway', 'small');
+  assert.equal(policy.retainTail, true);
   assert.equal(policy.retainTokens, undefined);
   assert.equal(policy.retainRatio, 0.1);
   assert.equal(policy.auto, false);
   assert.equal(calculateBudget(18_192, 4096, policy).thresholdTokens, 10_000);
   assert.equal(routedPolicy(config, 'another', 'small').retainTokens, 20_000);
+  assert.deepEqual(config, original);
+});
+
+test('检查点引用取绝对上限和整个窗口比例的较小值，不受输出预留影响', () => {
+  assert.deepEqual(calculateBudget(1_000_000, 128_000, quotes), {
+    contextWindow: 1_000_000, outputTokens: 128_000, messageBudgetTokens: 872_000,
+    pressureBudgetTokens: 806_464, thresholdTokens: 800_000, quoteTokens: 32_768,
+  });
+  for (const outputTokens of [0, 24_000]) {
+    assert.equal(calculateBudget(100_003, outputTokens, quotes).quoteTokens, 16_000);
+  }
+});
+
+test('检查点引用不受旧尾部约束；固定上限为零时不引用', () => {
+  const policy = { ...quotes, thresholdRatio: 0.1, quoteRatio: 1 };
+  const budget = calculateBudget(100_000, 0, policy);
+  assert.equal(budget.thresholdTokens, 10_000);
+  assert.equal(budget.quoteTokens, 32_768);
+  assert.equal(calculateBudget(100_000, 0, { ...policy, quoteTokens: 0 }).quoteTokens, 0);
+  assert.throws(() => calculateBudget(100_000, 0, { ...policy, retainTail: true }), { code: 'policy' });
+});
+
+test('按精确路由分别继承两个引用上限，也可双向切换近期对话模式', () => {
+  const config = {
+    ...quotes, auto: true,
+    modelPolicies: [
+      { provider: 'gateway', model: 'cap', quoteTokens: 0 },
+      { provider: 'gateway', model: 'ratio', quoteRatio: 0.04 },
+      { provider: 'gateway', model: 'tail', retainTail: true, retainTokens: 9000 },
+    ],
+  };
+  const original = structuredClone(config);
+  const settings = (provider, model) => {
+    const { retainTail, quoteTokens, quoteRatio, retainTokens } = routedPolicy(config, provider, model);
+    return { retainTail, quoteTokens, quoteRatio, retainTokens };
+  };
+  assert.deepEqual(settings('gateway', 'cap'), {
+    retainTail: false, quoteTokens: 0, quoteRatio: 0.16, retainTokens: undefined,
+  });
+  assert.deepEqual(settings('gateway', 'ratio'), {
+    retainTail: false, quoteTokens: 32_768, quoteRatio: 0.04, retainTokens: undefined,
+  });
+  assert.deepEqual(settings('other', 'cap'), {
+    retainTail: false, quoteTokens: 32_768, quoteRatio: 0.16, retainTokens: undefined,
+  });
+  assert.deepEqual(settings('gateway', 'tail'), {
+    retainTail: true, quoteTokens: undefined, quoteRatio: undefined, retainTokens: 9000,
+  });
+  const switched = routedPolicy({ ...config, retainTail: true,
+    modelPolicies: [{ provider: 'gateway', model: 'cap', retainTail: false }],
+  }, 'gateway', 'cap');
+  assert.equal(switched.retainTail, false);
+  assert.equal(calculateBudget(100_000, 0, switched).quoteTokens, 16_000);
   assert.deepEqual(config, original);
 });
 
@@ -38,4 +93,6 @@ test('预算耗尽、保留量达到阈值、无效窗口和输出预留均不�
   fails(() => calculateBudget(105_536, 0, { ...defaults, retainTokens: 40_000 }), 'retention');
   fails(() => calculateBudget(Number.MAX_SAFE_INTEGER + 1, 0, defaults), 'window');
   fails(() => calculateBudget(1_000_000, 0.5, defaults), 'output');
+  fails(() => calculateBudget(1_000_000, 0, { ...quotes, quoteTokens: undefined }), 'policy');
+  fails(() => calculateBudget(1_000_000, 0, { ...quotes, quoteRatio: 0 }), 'policy');
 });

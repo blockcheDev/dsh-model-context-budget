@@ -29,7 +29,7 @@
 .mb559-card h2, .mb559-table tbody th { overflow-wrap: anywhere; }
 .mb559-table tbody th { text-align: left; font-weight: 500; width: 26%; }
 .mb559-table td { font-variant-numeric: tabular-nums; }
-.mb559-current { margin-inline-start: 8px; font-size: 12px; }
+.mb559-current { margin-inline-start: 8px; font-size: 12px; white-space: nowrap; }
 .mb559-error { display: block; color: var(--dsw-alias-state-error-primary); overflow-wrap: anywhere; }
 @media (hover: hover) { .mb559-button:not(:disabled):hover { background: var(--dsw-alias-interactive-bg-hover); } }
 @media (max-width: 620px) { .mb559-card { padding: 12px; } }

@@ -50,6 +50,15 @@ export function createClientPlugin(React, css, dictionaries) {
     const percent = ratio => ratio.toLocaleString(undefined, { style: 'percent', maximumFractionDigits: 4 });
     const cell = (value, detail) => h('td', null, show(value),
       detail && h('span', { className: 'mb559-source' }, detail));
+    function recentDialogueCell(policy, budget) {
+      if (!policy) return cell();
+      const quote = policy.retainTail === false;
+      const tokens = show(quote ? budget?.quoteTokens : budget?.retainTokens);
+      const detail = quote ? t('quoteLimit', { tokens: show(policy.quoteTokens), ratio: percent(policy.quoteRatio) })
+        : policy.retainTokens === undefined ? t('retainRatio', { ratio: percent(policy.retainRatio) }) : t('fixed');
+      return h('td', null, t(quote ? 'quoteValue' : 'retainValue', { tokens }),
+        h('span', { className: 'mb559-source' }, detail));
+    }
     function modelRow(provider, model) {
       const current = provider.id === data.selected.provider && model.id === data.selected.model;
       const { policy, budget, budgetError } = model;
@@ -61,7 +70,7 @@ export function createClientPlugin(React, css, dictionaries) {
           budgetError && budgetError !== data.policyError && h('span', { className: 'mb559-error' }, budgetError)),
         cell(model.contextWindow), cell(model.defaultOutputTokens), cell(policy?.headroomTokens),
         cell(budget?.thresholdTokens, policy && `${t('ratio')} ${percent(policy.thresholdRatio)}`),
-        cell(budget?.retainTokens, policy && (policy.retainTokens === undefined ? percent(policy.retainRatio) : t('fixed'))),
+        recentDialogueCell(policy, budget),
         h('td', null, policy ? t(policy.auto ? 'on' : 'off') : t('unknown')));
     }
     function providerTable(provider) {
@@ -73,7 +82,7 @@ export function createClientPlugin(React, css, dictionaries) {
           h('div', { className: 'mb559-table-wrap', tabIndex: 0, role: 'region', 'aria-label': label },
             h('table', { className: 'mb559-table', 'aria-label': label },
               h('thead', null, h('tr', null,
-                ...['model', 'window', 'output', 'headroom', 'threshold', 'retain', 'auto'].map(key =>
+                ...['model', 'window', 'output', 'headroom', 'threshold', 'recentDialogue', 'auto'].map(key =>
                   h('th', { key, scope: 'col' }, t(key))))),
               h('tbody', null, ...provider.models.map(model => modelRow(provider, model))))));
     }

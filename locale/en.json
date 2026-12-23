@@ -20,14 +20,18 @@
     "output": "Default output reserve",
     "headroom": "Headroom",
     "threshold": "Threshold",
-    "retain": "Recent text retained",
+    "recentDialogue": "Recent dialogue budget",
     "auto": "Auto compaction",
     "ratio": "Ratio",
+    "quoteValue": "Up to {tokens} quoted tokens",
+    "quoteLimit": "min({tokens}, {ratio} of the window)",
+    "retainValue": "{tokens} verbatim tokens",
+    "retainRatio": "{ratio} of the message budget",
     "fixed": "Fixed",
     "on": "On",
     "off": "Off",
     "override": "Model-specific compaction policy",
     "empty": "No available models.",
-    "help": "The threshold is the lower of the window scaled by the policy ratio and the space left after reserving output and headroom. A request-specific output limit may change the threshold and retention budget."
+    "help": "Message budget = effective window − default output reserve. The threshold is the lower of the window scaled by the policy ratio and the message budget minus headroom. Actual checkpoint quotes may use fewer tokens than the cap. A cap of 0 disables quotes. A request-specific output limit may change the threshold and the ratio-based verbatim tail budget."
   }
 }

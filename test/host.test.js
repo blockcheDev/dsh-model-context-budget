@@ -11,7 +11,7 @@ class BasicCompactionEngine {
 }
 
 function fixture({
-  provider = 'gateway', model = 'sol', hasPolicy = true,
+  provider = 'gateway', model = 'sol', hasPolicy = true, policyConfig,
   listModels = async id => [{ id: 'sol', name: `${id} catalog` }],
   resolveModelInfo = async id => ({
     name: `${id} effective model`, context: { contextWindow: 1_000_000 },
@@ -21,6 +21,7 @@ function fixture({
   let selected = { provider, model };
   const agent = { id: 'session-1', ctx: {}, model: { current: () => ({ ...selected }) } };
   const engine = new BasicCompactionEngine();
+  if (policyConfig) engine.config = policyConfig;
   let fetchRoute;
   let tool;
   const ctx = {
@@ -74,7 +75,7 @@ test('按已注册供应商分组且当前供应商优先，模型使用生效�
         id: 'gateway', name: 'Gateway', error: null,
         models: [{
           id: 'sol', name: 'gateway effective model', contextWindow: 1_000_000, defaultOutputTokens: 128_000,
-          policy: { thresholdRatio: 0.75, headroomTokens: 65_536, retainRatio: 0.16, auto: true, exactOverride: true },
+          policy: { thresholdRatio: 0.75, headroomTokens: 65_536, retainTail: true, retainRatio: 0.16, auto: true, exactOverride: true },
           budget: {
             contextWindow: 1_000_000, outputTokens: 128_000, messageBudgetTokens: 872_000,
             pressureBudgetTokens: 806_464, thresholdTokens: 750_000, retainTokens: 139_520,
@@ -85,7 +86,7 @@ test('按已注册供应商分组且当前供应商优先，模型使用生效�
         id: 'other', name: 'Other', error: null,
         models: [{
           id: 'sol', name: 'other effective model', contextWindow: 1_000_000, defaultOutputTokens: 0,
-          policy: { thresholdRatio: 0.8, headroomTokens: 65_536, retainRatio: 0.16, auto: true, exactOverride: false },
+          policy: { thresholdRatio: 0.8, headroomTokens: 65_536, retainTail: true, retainRatio: 0.16, auto: true, exactOverride: false },
           budget: {
             contextWindow: 1_000_000, outputTokens: 0, messageBudgetTokens: 1_000_000,
             pressureBudgetTokens: 934_464, thresholdTokens: 800_000, retainTokens: 160_000,
@@ -95,6 +96,27 @@ test('按已注册供应商分组且当前供应商优先，模型使用生效�
       },
     ],
   });
+});
+
+test('工具和 RPC 按路由返回生效的近期对话模式，不把引用额度标作原文', async () => {
+  const f = fixture({ policyConfig: {
+    thresholdRatio: 0.8, headroomTokens: 65_536, retainTail: false,
+    quoteTokens: 32_768, quoteRatio: 0.16, retainRatio: 0.16, auto: true,
+    modelPolicies: [{ provider: 'gateway', model: 'sol', retainTail: true, retainTokens: 8192 }],
+  } });
+  const args = { action: 'read' };
+  const view = await f.tool.execute(args, { agent: f.agent });
+  const [rendered] = f.tool.output.render(args, view);
+  assert.deepEqual(JSON.parse(rendered.text), (await f.rpc({ ...args, sessionId: f.agent.id })).value);
+  const [tail, quote] = view.providers.map(provider => provider.models[0]);
+  assert.equal(tail.policy.retainTail, true);
+  assert.equal(tail.policy.exactOverride, true);
+  assert.equal(tail.budget.retainTokens, 8192);
+  assert.equal(Object.hasOwn(tail.budget, 'quoteTokens'), false);
+  assert.equal(quote.policy.retainTail, false);
+  assert.equal(quote.policy.exactOverride, false);
+  assert.equal(quote.budget.quoteTokens, 32_768);
+  assert.equal(Object.hasOwn(quote.budget, 'retainTokens'), false);
 });
 
 test('当前模型不在目录中时仍解析，并保留供应商的目录顺序', async () => {

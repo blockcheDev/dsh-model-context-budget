@@ -7,10 +7,12 @@
 - **生效窗口** `W` 来自 `llm.resolveModelInfo` 的 `context.contextWindow`。供应商目录由 `listProviders` 和 `listModels` 提供。
 - **默认输出预留** `O` 取自适配器的 `defaultMaxTokens`，未指定时按 0 计算。单次请求覆盖 `maxTokens` 时，实际预算可能变化。
 - **压缩阈值** 为 `floor(min(W × thresholdRatio, W − O − headroomTokens))`。
-- **近期原文保留** 为固定 `retainTokens` 或 `floor((W − O) × retainRatio)`，表示可保留的 token 预算。
+- **近期对话预算** 按行标注生效的保留形式：
+  - **检查点引用**（DSH 0.4.0-alpha.1 默认）：`min(quoteTokens, floor(W × quoteRatio))`，是检查点中近期对话的引用上限，不代表实际引用量。比例基于整个窗口 `W`，不扣除输出预留或压缩余量。`quoteTokens: 0` 表示不引用对话。
+  - **原文保留**（DSH 0.3.0-rc.4；或 0.4.0-alpha.1 设置 `retainTail: true`）：固定 `retainTokens` 或 `floor((W − O) × retainRatio)`，表示自动压缩时可作为原始消息保留的 token 预算。该预算必须低于压缩阈值。
 - **自动压缩** 显示当前会话预设的开关。关闭时，阈值仍表示策略计算结果。模型专属压缩策略会在模型名下标注。
 
-所有模型都使用当前会话实际挂载的 `BasicCompactionEngine` 策略，按供应商和模型匹配覆盖项。无法识别策略时仍可查看模型窗口。页面展示读取时的配置，不跟踪单次请求的用量。
+所有模型都使用当前会话实际挂载的 `BasicCompactionEngine` 策略，按供应商和模型匹配覆盖项。无法识别策略时仍可查看模型窗口。页面展示读取时的配置，不跟踪单次请求的用量，也不计算摘要请求自身的输出预算。工具输出中的 `policy.retainTail` 区分原文保留与检查点引用，`budget` 仅包含生效形式对应的 `retainTokens` 或 `quoteTokens`。
 
 ## 构建与安装
 
@@ -19,7 +21,7 @@ npm test
 npm run build
 ```
 
-使用 Node.js 24.9 或以上版本，无需下载依赖。通道测试使用 `DSH_INSTALL_DIR` 指向的 DSH 安装。构建会校验插件清单、语言资源和 JavaScript 语法。生成的 `dist/` 不入库。
+使用 Node.js 24.9 或以上版本，无需下载依赖。集成测试使用 `DSH_INSTALL_DIR` 指向的 DSH 安装，验证清单兼容性、认证通道及官方引擎的默认预算。构建会校验插件清单、语言资源和 JavaScript 语法。生成的 `dist/` 不入库。
 
 构建后通过 DSH 的 **Plugins → Add plugin** 选择本地仓库目录安装。发布前用 `npm pack --dry-run` 检查运行文件是否齐全。
 

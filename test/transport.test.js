@@ -15,6 +15,10 @@ const load = name => import(pathToFileURL(require.resolve(name, { paths: [anchor
 test('实际安装版 Connection：精确预算路由在真实插件作用域内与 Gateway 共存、认证并撤回', async () => {
   const { Context } = await load('@deepseek-ai/cordis');
   const { ConnectionAuthentication, HostConnectionService } = await load('@deepseek-ai/dsh-client-connection');
+  const { BasicCompactionEngine } = await load('@deepseek-ai/dsh-compaction-basic');
+  const { evaluatePluginCompatibility, getDshRuntimeVersion } = await load('@deepseek-ai/dsh-app-boot');
+  const runtimeVersion = getDshRuntimeVersion();
+  assert.equal(evaluatePluginCompatibility(require('../package.json')), undefined, runtimeVersion);
   const ctx = new Context();
   // Same-level providers reproduce Cordis's real dependency boundary. Root
   // provisions and direct apply() would hide dependencies in service code.
@@ -44,9 +48,19 @@ test('实际安装版 Connection：精确预算路由在真实插件作用域内
     assert.throws(() => connection.rpc.intercept('/api', () => false, async () => ({})), /already has an interceptor/);
     const agent = { ctx: {}, model: { current: () => ({ provider: 'gateway', model: 'sol' }) } };
     ctx.provide('agents', { get: id => id === 'test-session' ? agent : undefined });
-    ctx.provide('llm', { listProviders: () => [] });
+    ctx.provide('llm', {
+      listProviders: () => [{ id: 'gateway', name: 'Gateway' }],
+      listModels: async () => [{ id: 'sol' }],
+      resolveModelInfo: async () => ({ context: { contextWindow: 1_000_000 }, defaultMaxTokens: 128_000 }),
+    });
+    ctx.provide('tokenMeter', {});
+    ctx.provide('sessions', {});
+    ctx.provide('sessionProjections', { register: async () => ({}) });
+    await ctx.plugin(BasicCompactionEngine, { auto: false });
     ctx.provide('agentPresets', {
-      serviceFor: () => undefined, inspectCompositions: () => [], composedPreset: () => 'test',
+      serviceFor: () => ctx.compaction,
+      inspectCompositions: () => [{ modules: [{ moduleName: '@deepseek-ai/dsh-compaction-basic' }] }],
+      composedPreset: () => 'test',
     });
     ctx.provide('tools', { register() { return () => {}; } });
     const fiber = await ctx.plugin(plugin);
@@ -58,7 +72,17 @@ test('实际安装版 Connection：精确预算路由在真实插件作用域内
     const { result } = await read.json();
     assert.equal(result.ok, true);
     assert.equal(result.value.sessionId, 'test-session');
-    assert.deepEqual(result.value.providers, []);
+    assert.equal(result.value.policyError, null);
+    const [model] = result.value.providers[0].models;
+    assert.equal(model.budget.thresholdTokens, 800_000);
+    assert.equal(model.policy.auto, false);
+    if (runtimeVersion.startsWith('0.3.')) {
+      assert.equal(model.policy.retainTail, true);
+      assert.equal(model.budget.retainTokens, 139_520);
+    } else {
+      assert.equal(model.policy.retainTail, false);
+      assert.equal(model.budget.quoteTokens, 32_768);
+    }
     const response = await shared.fetch(request(ENDPOINT, { sessionId: 'test-session', action: 'save' }), owner);
     assert.equal(response.status, 200);
     const envelope = await response.json();

@@ -1,6 +1,6 @@
 {
   "name": "@local/model-context-budget",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "private": true,
   "type": "module",
   "description": "只读查看各供应商模型的生效上下文窗口与当前会话预设下的压缩预算。",
