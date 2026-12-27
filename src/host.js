@@ -4,8 +4,7 @@ export const PACKAGE = '@local/model-context-budget';
 export const CHANNEL = '/api';
 export const ENDPOINT = 'local-model-context-budget/budget';
 export const RPC_PATH = `${CHANNEL}/${ENDPOINT}`;
-// Both supported runtimes recognize the dotted associated-service inject key.
-export const inject = ['connection', 'connection.authentication', 'llm', 'agents', 'agentPresets', 'tools'];
+export const inject = ['connection', 'connection:authentication', 'llm', 'agents', 'agentPresets', 'tools'];
 const BASIC = '@deepseek-ai/dsh-compaction-basic';
 const record = value => value && typeof value === 'object' && !Array.isArray(value);
 const messageOf = error => error instanceof Error ? error.message : String(error);

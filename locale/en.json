@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Model context budget",
-    "description": "Open the sidebar to compare effective context windows, default output reservations and compaction policies across providers under the current session preset. This view is read-only. Request overrides can change thresholds."
+    "description": "Open the sidebar to compare effective context windows, default output reservations and compaction policies across providers under the current session preset. This view is read-only. Request overrides can change ratio-based verbatim tail budgets."
   },
   "ui": {
     "title": "Model context budget",
@@ -32,6 +32,6 @@
     "off": "Off",
     "override": "Model-specific compaction policy",
     "empty": "No available models.",
-    "help": "Message budget = effective window − default output reserve. The threshold is the lower of the window scaled by the policy ratio and the message budget minus headroom. Actual checkpoint quotes may use fewer tokens than the cap. A cap of 0 disables quotes. A request-specific output limit may change the threshold and the ratio-based verbatim tail budget."
+    "help": "Message budget = effective window − default output reserve. The threshold is the lower of the window scaled by the policy ratio and the window minus headroom. The default output reserve does not reduce it. Actual checkpoint quotes may use fewer tokens than the cap. A cap of 0 disables quotes. A request-specific output limit may change the ratio-based verbatim tail budget."
   }
 }

@@ -5,7 +5,8 @@ import { ENDPOINT, RPC_PATH, apply, createBudgetController } from '../src/host.j
 const BASIC = '@deepseek-ai/dsh-compaction-basic';
 class BasicCompactionEngine {
   config = {
-    thresholdRatio: 0.8, headroomTokens: 65_536, retainRatio: 0.16, auto: true,
+    thresholdRatio: 0.9, headroomTokens: 32_768, retainTail: false, retainRatio: 0.16,
+    quoteRatio: 0.16, quoteTokens: 32_768, auto: true,
     modelPolicies: [{ provider: 'gateway', model: 'sol', thresholdRatio: 0.75 }],
   };
 }
@@ -75,10 +76,10 @@ test('按已注册供应商分组且当前供应商优先，模型使用生效�
         id: 'gateway', name: 'Gateway', error: null,
         models: [{
           id: 'sol', name: 'gateway effective model', contextWindow: 1_000_000, defaultOutputTokens: 128_000,
-          policy: { thresholdRatio: 0.75, headroomTokens: 65_536, retainTail: true, retainRatio: 0.16, auto: true, exactOverride: true },
+          policy: { thresholdRatio: 0.75, headroomTokens: 32_768, retainTail: false, quoteTokens: 32_768, quoteRatio: 0.16, auto: true, exactOverride: true },
           budget: {
             contextWindow: 1_000_000, outputTokens: 128_000, messageBudgetTokens: 872_000,
-            pressureBudgetTokens: 806_464, thresholdTokens: 750_000, retainTokens: 139_520,
+            pressureBudgetTokens: 967_232, thresholdTokens: 750_000, quoteTokens: 32_768,
           },
           budgetError: null,
         }],
@@ -86,10 +87,10 @@ test('按已注册供应商分组且当前供应商优先，模型使用生效�
         id: 'other', name: 'Other', error: null,
         models: [{
           id: 'sol', name: 'other effective model', contextWindow: 1_000_000, defaultOutputTokens: 0,
-          policy: { thresholdRatio: 0.8, headroomTokens: 65_536, retainTail: true, retainRatio: 0.16, auto: true, exactOverride: false },
+          policy: { thresholdRatio: 0.9, headroomTokens: 32_768, retainTail: false, quoteTokens: 32_768, quoteRatio: 0.16, auto: true, exactOverride: false },
           budget: {
             contextWindow: 1_000_000, outputTokens: 0, messageBudgetTokens: 1_000_000,
-            pressureBudgetTokens: 934_464, thresholdTokens: 800_000, retainTokens: 160_000,
+            pressureBudgetTokens: 967_232, thresholdTokens: 900_000, quoteTokens: 32_768,
           },
           budgetError: null,
         }],
@@ -100,7 +101,7 @@ test('按已注册供应商分组且当前供应商优先，模型使用生效�
 
 test('工具和 RPC 按路由返回生效的近期对话模式，不把引用额度标作原文', async () => {
   const f = fixture({ policyConfig: {
-    thresholdRatio: 0.8, headroomTokens: 65_536, retainTail: false,
+    thresholdRatio: 0.9, headroomTokens: 32_768, retainTail: false,
     quoteTokens: 32_768, quoteRatio: 0.16, retainRatio: 0.16, auto: true,
     modelPolicies: [{ provider: 'gateway', model: 'sol', retainTail: true, retainTokens: 8192 }],
   } });
@@ -112,10 +113,12 @@ test('工具和 RPC 按路由返回生效的近期对话模式，不把引用额
   assert.equal(tail.policy.retainTail, true);
   assert.equal(tail.policy.exactOverride, true);
   assert.equal(tail.budget.retainTokens, 8192);
+  assert.equal(tail.budget.thresholdTokens, 900_000);
   assert.equal(Object.hasOwn(tail.budget, 'quoteTokens'), false);
   assert.equal(quote.policy.retainTail, false);
   assert.equal(quote.policy.exactOverride, false);
   assert.equal(quote.budget.quoteTokens, 32_768);
+  assert.equal(quote.budget.thresholdTokens, 900_000);
   assert.equal(Object.hasOwn(quote.budget, 'retainTokens'), false);
 });
 
@@ -162,7 +165,7 @@ test('模型元数据错误只影响相应行，缺少生效窗口时不使用�
   ]);
   assert.equal(current.models[0].budgetError, 'metadata failed');
   assert.match(current.models[1].budgetError, /contextWindow/);
-  assert.equal(other.models[0].budget.thresholdTokens, 800_000);
+  assert.equal(other.models[0].budget.thresholdTokens, 900_000);
 });
 
 test('无官方压缩策略时仍显示模型的生效值', async () => {

@@ -27,7 +27,7 @@ test('实际安装版 Connection：精确预算路由在真实插件作用域内
     new ConnectionAuthentication(provider);
   });
   await ctx.plugin({
-    inject: ['connection.authentication'],
+    inject: ['connection:authentication'],
     apply(provider) {
       new HostConnectionService(provider, []);
     },
@@ -35,7 +35,7 @@ test('实际安装版 Connection：精确预算路由在真实插件作用域内
   const connection = ctx.connection;
   // Real browser sign-ins receive their own owner Peer, not browserPeer.
   const owner = connection.createPeer({ principal: { kind: 'owner' } });
-  ctx['connection.authentication'].register({
+  connection.authentication.register({
     authenticate: request => new Headers(request.headers).get('cookie') === 'budget-test-owner' ? owner : undefined,
   });
   const unregisterOfficial = connection.rpc.intercept('/api', endpoint => endpoint === 'check',
@@ -74,15 +74,13 @@ test('实际安装版 Connection：精确预算路由在真实插件作用域内
     assert.equal(result.value.sessionId, 'test-session');
     assert.equal(result.value.policyError, null);
     const [model] = result.value.providers[0].models;
-    assert.equal(model.budget.thresholdTokens, 800_000);
+    assert.equal(model.policy.thresholdRatio, 0.9);
+    assert.equal(model.policy.headroomTokens, 32_768);
+    assert.equal(model.policy.retainTail, false);
+    assert.equal(model.budget.thresholdTokens, 900_000);
+    assert.equal(model.budget.pressureBudgetTokens, 967_232);
     assert.equal(model.policy.auto, false);
-    if (runtimeVersion.startsWith('0.3.')) {
-      assert.equal(model.policy.retainTail, true);
-      assert.equal(model.budget.retainTokens, 139_520);
-    } else {
-      assert.equal(model.policy.retainTail, false);
-      assert.equal(model.budget.quoteTokens, 32_768);
-    }
+    assert.equal(model.budget.quoteTokens, 32_768);
     const response = await shared.fetch(request(ENDPOINT, { sessionId: 'test-session', action: 'save' }), owner);
     assert.equal(response.status, 200);
     const envelope = await response.json();
